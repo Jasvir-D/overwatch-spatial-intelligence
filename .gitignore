@@ -1,0 +1,15 @@
+# Virtual environment & Python cache
+venv/
+__pycache__/
+*.py[cod]
+
+# Private biometric data & personal photos
+known_faces/*
+!known_faces/.gitkeep
+*.pkl
+*.npy
+
+# Generated maps, temp images & logs
+outputs/
+*.log
+.env

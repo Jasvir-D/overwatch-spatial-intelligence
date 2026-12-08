@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>OVERWATCH // Spatial Biometric Command Center</title>
+    <link rel="stylesheet" href="https://unpkg.com" />
+    <script src="https://unpkg.com"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Courier New', monospace; }
+        body { background: #0a0e14; color: #e0e6ed; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        header { background: #111722; padding: 12px 24px; border-bottom: 1px solid #1f2d3d; display: flex; justify-content: space-between; align-items: center; }
+        .badge { background: #00ff8822; color: #00ff88; border: 1px solid #00ff88; padding: 4px 10px; font-size: 12px; border-radius: 4px; }
+        .grid { display: grid; grid-template-columns: 1.1fr 1.2fr; grid-template-rows: 1.4fr 0.8fr; gap: 12px; padding: 12px; flex: 1; }
+        .panel { background: #111722; border: 1px solid #1f2d3d; border-radius: 6px; display: flex; flex-direction: column; overflow: hidden; }
+        .panel-header { background: #161f2e; padding: 8px 14px; font-size: 13px; font-weight: bold; color: #7f9cf5; border-bottom: 1px solid #1f2d3d; display: flex; justify-content: space-between; }
+        #video-feed { width: 100%; height: 100%; object-fit: cover; background: #000; }
+        #map { width: 100%; height: 100%; }
+        .logs { grid-column: span 2; overflow-y: auto; padding: 10px 14px; font-size: 13px; }
+        .log-entry { padding: 6px 0; border-bottom: 1px solid #1a2230; display: flex; justify-content: space-between; }
+        .match { color: #00ff88; font-weight: bold; }
+        .unknown { color: #ff4d4d; }
+    </style>
+</head>
+<body>
+    <header>
+        <div><strong>OVERWATCH //</strong> ENTERPRISE SPATIAL & BIOMETRIC INTELLIGENCE</div>
+        <div class="badge" id="conn-status">● SYSTEM ONLINE (ON-PREMISE)</div>
+    </header>
+
+    <div class="grid">
+        <!-- Live Camera Stream -->
+        <div class="panel">
+            <div class="panel-header">
+                <span>LIVE OPTICAL FEED</span>
+                <span id="cam-label">CAM-01</span>
+            </div>
+            <img id="video-feed" src="/video_feed" alt="Live Camera Stream" />
+        </div>
+
+        <!-- Live Satellite GPS Map -->
+        <div class="panel">
+            <div class="panel-header">
+                <span>LIVE GEOSPATIAL TRACKING</span>
+                <span id="gps-coords">ACQUIRING GPS...</span>
+            </div>
+            <div id="map"></div>
+        </div>
+
+        <!-- Real-Time Audit Log -->
+        <div class="panel logs">
+            <div class="panel-header">
+                <span>REAL-TIME DETECTION & ZONE LOGS</span>
+                <span id="active-room">ZONE: STANDBY</span>
+            </div>
+            <div id="log-container"></div>
+        </div>
+    </div>
+
+    <script>
+          // 1. Initialize Satellite Map (Neutral starting view before GPS lock)
+        const map = L.map('map').setView([20.5937, 78.9629], 5);
+        L.tileLayer('https://arcgisonline.com{z}/{y}/{x}', {
+            attribution: 'Esri Satellite'
+        }).addTo(map);
+        L.tileLayer('https://arcgisonline.com{z}/{y}/{x}').addTo(map);
+
+        let marker = null;
+        let accuracyCircle = null;
+        let currentLat = 20.5937;
+        let currentLon = 78.9629;
+        let latestTarget = "Scanning...";
+
+
+        // 2. Real-Time Browser GPS Lock
+        if (navigator.geolocation) {
+            navigator.geolocation.watchPosition((pos) => {
+                currentLat = pos.coords.latitude;
+                currentLon = pos.coords.longitude;
+                const acc = Math.round(pos.coords.accuracy);
+
+                document.getElementById('gps-coords').innerText = `${currentLat.toFixed(5)}, ${currentLon.toFixed(5)} (±${acc}m)`;
+                map.setView([currentLat, currentLon], 18);
+
+                if (!marker) {
+                    accuracyCircle = L.circle([currentLat, currentLon], { radius: acc, color: '#ff2a2a', fillOpacity: 0.2 }).addTo(map);
+                    marker = L.marker([currentLat, currentLon]).addTo(map).bindPopup(`TARGET: ${latestTarget}`).openPopup();
+                } else {
+                    marker.setLatLng([currentLat, currentLon]);
+                    accuracyCircle.setLatLng([currentLat, currentLon]);
+                    accuracyCircle.setRadius(acc);
+                }
+            }, (err) => {
+                document.getElementById('gps-coords').innerText = "GPS PERMISSION NEEDED";
+            }, { enableHighAccuracy: true });
+        }
+
+        // 3. Connect to Python WebSocket for Instant Alerts
+        const ws = new WebSocket(`ws://${window.location.host}/ws`);
+        let lastLoggedState = "";
+
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            latestTarget = data.target;
+            document.getElementById('cam-label').innerText = data.camera_id;
+            document.getElementById('active-room').innerText = `ZONE: ${data.room}`;
+
+            if (marker) {
+                marker.setPopupContent(`<b>TARGET:</b> ${data.target}<br><b>ZONE:</b> ${data.room}<br><b>TIME:</b> ${data.timestamp}`);
+            }
+
+            // Append new event to audit log when status changes
+            const stateKey = `${data.target}-${data.timestamp.slice(0, 16)}`;
+            if (stateKey !== lastLoggedState && data.target !== "Scanning...") {
+                lastLoggedState = stateKey;
+                const logBox = document.getElementById('log-container');
+                const entry = document.createElement('div');
+                entry.className = 'log-entry';
+                const statusClass = data.alert ? 'match' : 'unknown';
+                entry.innerHTML = `
+                    <span class="${statusClass}">[${data.status}] ${data.target}</span>
+                    <span>${data.room} | GPS: ${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}</span>
+                    <span>${data.timestamp}</span>
+                `;
+                logBox.prepend(entry);
+            }
+        };
+    </script>
+</body>
+</html>
